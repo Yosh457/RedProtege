@@ -323,15 +323,20 @@ def formulario():
             for v_obj in objetos_vulneracion:
                 nuevo_caso.vulneraciones.append(v_obj)
 
-            # 9. Persistencia
+            # Persistencia del caso y su auditoría dentro de la misma transacción.
             db.session.add(nuevo_caso)
+            db.session.flush()
+            registrar_log('Ingreso Caso', f'Caso ID {nuevo_caso.id} ingresado.', commit=False)
             db.session.commit()
 
-            # 10. Trazabilidad y Notificaciones
-            registrar_log("Ingreso Caso", f"Caso #{nuevo_caso.folio_atencion} ingresado por {current_user.email}")
-            
-            # Enviar aviso a Referentes
-            enviar_aviso_nuevo_caso(nuevo_caso, current_user)
+            # La notificación es posterior: un error SMTP no revierte el caso.
+            try:
+                enviar_aviso_nuevo_caso(nuevo_caso, current_user)
+            except Exception:
+                from flask import current_app
+                current_app.logger.exception('Falló notificación de caso ID %s', nuevo_caso.id)
+                flash('Solicitud ingresada, pero no fue posible enviar la notificación.', 'warning')
+                return redirect(url_for('solicitudes.formulario'))
 
             flash("Solicitud ingresada exitosamente. Se ha notificado al equipo.", "success")
             return redirect(url_for('solicitudes.formulario'))

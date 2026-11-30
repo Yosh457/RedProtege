@@ -1,0 +1,27 @@
+{% extends 'base.html' %}
+
+{% block title %}Demasiadas solicitudes{% endblock %}
+
+{% block content %}
+<div class="min-h-[60vh] flex flex-col justify-center items-center text-center px-4 py-12">
+
+    <h1 class="text-4xl font-bold text-gray-900 mb-3">
+        429
+    </h1>
+
+    <h2 class="text-xl font-semibold text-gray-800 mb-3">
+        Demasiadas solicitudes
+    </h2>
+
+    <p class="text-gray-600 max-w-lg mb-6">
+        Se alcanzó el límite temporal de solicitudes.
+        Espera un momento antes de intentar nuevamente.
+    </p>
+
+    <a href="{{ url_for('auth.login') }}"
+       class="inline-flex items-center justify-center px-5 py-3 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-semibold transition">
+        Volver al inicio
+    </a>
+
+</div>
+{% endblock %}

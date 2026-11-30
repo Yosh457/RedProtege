@@ -153,7 +153,11 @@ class TestAsignacionesAutorizadas(unittest.TestCase):
         self.assertEqual(respuesta, "VISTA_SIMULADA")
         sesion.commit.assert_called_once()
         sesion.rollback.assert_called_once()
-        log.assert_not_called()
+        log.assert_called_once_with(
+            "Asignación Dual",
+            "Caso ID 1: actualización de asignaciones.",
+            commit=False
+        )
         email.assert_not_called()
         render.assert_called_once()
 
