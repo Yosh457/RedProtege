@@ -211,20 +211,21 @@ def create_app():
     # MANEJO DE ERRORES POR LIMITE DE SOLICITUDES
     # -------------------------------------------------------------------------
     @app.errorhandler(429)
-    def muchas_solicitudes(error):
-        """Gestiona las solicitudes rechazadas por el limite de frecuencia."""
-
-        # Utilizar el tiempo de espera indicado por el error.
-        # Si no esta disponible, establecer una espera de 60 segundos.
-        espera = getattr(error, 'retry_after', None) or 60
+    def demasiadas_solicitudes(error):
+        """Muestra una página personalizada y conserva Retry-After."""
+        from flask import make_response
 
         respuesta = make_response(
-            'Demasiadas solicitudes. Intenta nuevamente más tarde.',
-            429,
+            render_template('errors/429.html'),
+            429
         )
 
-        # Informar al cliente cuantos segundos debe esperar.
-        respuesta.headers['Retry-After'] = str(int(espera))
+        espera = getattr(error, 'retry_after', None)
+
+        if espera is not None:
+            respuesta.headers['Retry-After'] = str(espera)
+
+        respuesta.headers['Cache-Control'] = 'no-store'
 
         return respuesta
 
