@@ -495,13 +495,13 @@ def ver_caso(id):
                         detalles_cambio=detalles
                     ))
 
-                # COMMIT DE LA ASIGNACIÓN (Esto asegura que el cambio persista sí o sí)
-                db.session.commit()
-
+                # Asignación, AuditoriaCaso y log general: un único commit.
                 registrar_log(
-                    "Asignación Dual",
-                    f"Caso #{caso.folio_atencion} asignado a {', '.join(cambios_log)}"
+                    'Asignación Dual',
+                    f'Caso ID {caso.id}: actualización de asignaciones.',
+                    commit=False
                 )
+                db.session.commit()
 
                 # =================================================
                 # 4. ENVÍO DE CORREOS (BEST EFFORT)
@@ -911,7 +911,7 @@ def cerrar_caso(id):
     except Exception as e:
         db.session.rollback()
         print(f"Error cerrando caso: {e}")
-        flash(f'Error crítico al cerrar el caso: {str(e)}', 'danger')
+        flash('No fue posible completar el cierre del caso. Contacta a soporte.', 'danger')
 
     return redirect(url_for('casos.ver_caso', id=caso.id))
 
@@ -952,15 +952,15 @@ def anular_caso(id):
             }
         )
         db.session.add(audit)
+        # El motivo detallado queda en AuditoriaCaso, no se replica en logs.
+        registrar_log('Anulación Caso', f'Caso ID {caso.id} anulado.', commit=False)
         db.session.commit()
-
-        registrar_log("Anulación Caso", f"Caso #{caso.folio_atencion} anulado por {current_user.email}. Motivo: {motivo}")
         flash('El caso ha sido anulado correctamente y removido de la operación diaria.', 'success')
 
     except Exception as e:
         db.session.rollback()
         print(f"Error anulando caso: {e}")
-        flash(f'Error crítico al anular el caso: {str(e)}', 'danger')
+        flash('No fue posible anular el caso.', 'danger')
 
     return redirect(url_for('casos.index'))
 
@@ -1380,6 +1380,7 @@ def gestionar_subrogancia():
                 return redirect(url_for('casos.index'))
 
             subrogante_actual.subrogante_de_usuario_id = None
+            registrar_log('Subrogancia', f'Cuenta ID {subrogante_actual.id}: subrogancia desactivada.', commit=False)
             db.session.commit()
 
             # Correo best-effort
@@ -1388,7 +1389,6 @@ def gestionar_subrogancia():
             except Exception as e_mail:
                 print(f"Error email subrogancia (desactivar): {e_mail}")
 
-            registrar_log("Subrogancia", f"{current_user.email} desactivó subrogancia de {subrogante_actual.email}")
             flash(f"Subrogancia finalizada. {subrogante_actual.nombre_completo} ya no tiene acceso a tu ciclo.", "info")
             return redirect(url_for('casos.index'))
 
@@ -1415,6 +1415,7 @@ def gestionar_subrogancia():
 
             # Activar (el subrogante apunta al titular)
             subrogante_nuevo.subrogante_de_usuario_id = current_user.id
+            registrar_log('Subrogancia', f'Cuenta ID {subrogante_nuevo.id}: subrogancia activada.', commit=False)
             db.session.commit()
 
             # Correo best-effort
@@ -1423,7 +1424,6 @@ def gestionar_subrogancia():
             except Exception as e_mail:
                 print(f"Error email subrogancia (activar): {e_mail}")
 
-            registrar_log("Subrogancia", f"{current_user.email} activó subrogancia a {subrogante_nuevo.email}")
             flash(f"Subrogancia activada. {subrogante_nuevo.nombre_completo} ahora tiene acceso a tu ciclo.", "success")
             return redirect(url_for('casos.index'))
 

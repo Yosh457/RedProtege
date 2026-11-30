@@ -4,7 +4,7 @@ from flask import (
     url_for, flash, current_app,
 )
 from flask_login import login_required, current_user
-from sqlalchemy import or_
+from sqlalchemy import or_, func
 
 # Modelos
 from models import db, Usuario, Rol, Log, CatalogoCiclo, Caso
@@ -214,49 +214,62 @@ def editar_usuario(id):
                                    ciclos=ciclos_disponibles,
                                    datos_previos=request.form)
 
-        # Actualizar los datos generales y permisos del usuario.
-        usuario.nombre_completo = request.form.get('nombre_completo')
-        usuario.email = email_nuevo
-        usuario.rol_id = request.form.get('rol_id')
-        usuario.cambio_clave_requerido = request.form.get('forzar_cambio_clave') == '1'
-
-        # ✅ Convertir a INT
-        ciclos_ids = [int(c) for c in request.form.getlist('ciclos')]
-
         try:
+            # Validar antes de mutar el objeto persistente.
+            ciclos_ids = {int(c) for c in request.form.getlist('ciclos')}
             objetos_ciclos = CatalogoCiclo.query.filter(
                 CatalogoCiclo.id.in_(ciclos_ids)
             ).all()
+
+            # No aceptar IDs inexistentes ni asignaciones parciales.
+            if len(objetos_ciclos) != len(ciclos_ids):
+                flash('Los ciclos seleccionados no son válidos.', 'danger')
+                return render_template('admin/editar_usuario.html',
+                                       usuario=usuario, roles=roles,
+                                       ciclos=ciclos_disponibles, datos_previos=request.form)
+
+            # Aplicar los cambios únicamente después de validar las relaciones.
+            usuario.nombre_completo = (request.form.get('nombre_completo') or '').strip()
+            usuario.email = (email_nuevo or '').strip().lower()
+            usuario.rol_id = request.form.get('rol_id', type=int)
+            usuario.cambio_clave_requerido = request.form.get('forzar_cambio_clave') == '1'
 
             # Actualizar la asignación de múltiples ciclos vitales (M:N).
             usuario.ciclos = objetos_ciclos
 
             # 🔴 SAFE legacy
-            if objetos_ciclos:
-                usuario.ciclo_asignado_id = objetos_ciclos[0].id
+            usuario.ciclo_asignado_id = objetos_ciclos[0].id if objetos_ciclos else None
 
             # La contraseña pertenece al usuario. Para cambiarla debe usar
             # su propio flujo de recuperación, nunca se envía en correo.
             if usuario.activacion_pendiente:
                 usuario.cambio_clave_requerido = False
 
-            db.session.commit()
-
-            # 🔧 LOG MEJORADO
-            nombres_ciclos = ', '.join([c.nombre for c in objetos_ciclos])
-
+            # La edición y su auditoría se confirman o revierten juntas.
             registrar_log(
-                "Edición Usuario",
-                f"Admin editó a {usuario.nombre_completo}. Ciclos: {nombres_ciclos}"
+                'Edición Usuario',
+                f'Cuenta ID {usuario.id} editada; rol ID {usuario.rol_id}; '
+                f'ciclos IDs {sorted(ciclos_ids)}.',
+                commit=False
             )
+            db.session.commit()
 
             flash('Usuario actualizado con éxito.', 'success')
             return redirect(url_for('admin.panel'))
 
-        except Exception as e:
+        except (ValueError, TypeError):
             db.session.rollback()
+            flash('Los datos o ciclos seleccionados no son válidos.', 'danger')
 
-            flash(f'Error al actualizar: {str(e)}', 'danger')
+            return render_template('admin/editar_usuario.html',
+                                   usuario=usuario, roles=roles,
+                                   ciclos=ciclos_disponibles,
+                                   datos_previos=request.form)
+
+        except Exception:
+            db.session.rollback()
+            current_app.logger.exception('No fue posible editar cuenta ID %s', id)
+            flash('No fue posible actualizar el usuario.', 'danger')
 
             return render_template('admin/editar_usuario.html',
                                    usuario=usuario,
@@ -281,20 +294,18 @@ def toggle_activo(id):
         flash('No puedes desactivar tu propia cuenta.', 'danger')
         return redirect(url_for('admin.panel'))
 
-    # Alternar el estado administrativo de la cuenta.
-    usuario.activo = not usuario.activo
-
-    # Incrementar la versión para invalidar las sesiones anteriores.
-    usuario.sesion_version = (usuario.sesion_version or 1) + 1
-
-    db.session.commit()
-
-    estado = "activado" if usuario.activo else "desactivado"
-
-    registrar_log(
-        "Cambio Estado",
-        f"Usuario {usuario.nombre_completo} fue {estado}."
-    )
+    try:
+        # El cambio de estado, la invalidación de sesiones y el log son atómicos.
+        usuario.activo = not usuario.activo
+        usuario.sesion_version = (usuario.sesion_version or 1) + 1
+        estado = 'activado' if usuario.activo else 'desactivado'
+        registrar_log('Cambio Estado', f'Cuenta ID {usuario.id} {estado}.', commit=False)
+        db.session.commit()
+    except Exception:
+        db.session.rollback()
+        current_app.logger.exception('No fue posible cambiar estado de cuenta ID %s', id)
+        flash('No fue posible modificar el estado del usuario.', 'danger')
+        return redirect(url_for('admin.panel'))
 
     flash(f'Usuario {usuario.nombre_completo} {estado}.', 'success')
     return redirect(url_for('admin.panel'))
@@ -393,30 +404,10 @@ def ver_logs():
     # Lista de usuarios para poblar el select del filtro
     todos_los_usuarios = Usuario.query.order_by(Usuario.nombre_completo).all()
 
-    # --- ACCIONES POSIBLES ---
-
+    # Leer las acciones realmente registradas en vez de mantener una lista manual.
     acciones_posibles = [
-        "Inicio de Sesión",
-        "Cierre de Sesión",
-        "Cierre de Sesión Automático",
-        "Login Fallido",
-        "Cambio de Clave",
-        "Solicitud Reseteo",
-        "Solicitud Reseteo Fallida",
-        "Recuperación Clave",
-        "Creación Usuario",
-        "Edición Usuario",
-        "Cambio Estado",
-        "Ingreso Caso",
-        "Asignación Dual",
-        "Cierre Caso",
-        "Anulación Caso",
-        "Descarga Acta",
-        "Reporte Masivo",
-        "Subrogancia",
-        "Error Email",
-        "Error Archivo",
-        "Seguridad"
+        accion for (accion,) in
+        db.session.query(Log.accion).distinct().order_by(Log.accion).all()
     ]
 
     return render_template('admin/ver_logs.html',
